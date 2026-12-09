@@ -93,7 +93,8 @@ const Options: React.FC<OptionsProps> = ({
 
     return (
         <div
-            role="options"
+            role="listbox"
+            aria-multiselectable={isMultiple || undefined}
             className={classNames && classNames.list ? classNames.list : "max-h-72 overflow-y-auto"}
         >
             {filterResult.map((item, index) => (

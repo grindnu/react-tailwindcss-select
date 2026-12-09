@@ -312,7 +312,7 @@ const Options = ({ list, noOptionsMessage, text, isMultiple, value, primaryColor
     const filterResult = React.useMemo(() => {
         return removeValues(filterByText());
     }, [filterByText, removeValues]);
-    return (React__default["default"].createElement("div", { role: "options", className: classNames && classNames.list ? classNames.list : "max-h-72 overflow-y-auto" },
+    return (React__default["default"].createElement("div", { role: "listbox", "aria-multiselectable": isMultiple || undefined, className: classNames && classNames.list ? classNames.list : "max-h-72 overflow-y-auto" },
         filterResult.map((item, index) => (React__default["default"].createElement(React__default["default"].Fragment, { key: index }, "options" in item ? (React__default["default"].createElement(React__default["default"].Fragment, null,
             React__default["default"].createElement("div", { className: "px-2.5" },
                 React__default["default"].createElement(GroupItem, { primaryColor: primaryColor || DEFAULT_THEME, item: item })),
@@ -346,12 +346,19 @@ const Spinner = ({ primaryColor = DEFAULT_THEME }) => {
         React__default["default"].createElement("path", { className: "opacity-75", fill: "currentColor", d: "M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" })));
 };
 
-const Select = ({ options = [], value = null, onChange, onSearchInputChange, placeholder = "Select...", searchInputPlaceholder = "Search...", isMultiple = false, isClearable = false, isSearchable = false, isDisabled = false, loading = false, menuIsOpen = false, noOptionsMessage = "No options found", primaryColor = DEFAULT_THEME, formatGroupLabel = null, formatOptionLabel = null, classNames }) => {
+const Select = ({ options = [], value = null, onChange, onSearchInputChange, placeholder = "Select...", searchInputPlaceholder = "Search...", isMultiple = false, isClearable = false, isSearchable = false, isDisabled = false, loading = false, menuIsOpen = false, noOptionsMessage = "No options found", primaryColor = DEFAULT_THEME, formatGroupLabel = null, formatOptionLabel = null, classNames, id, "aria-label": ariaLabel, "aria-labelledby": ariaLabelledBy, "aria-describedby": ariaDescribedBy, "aria-invalid": ariaInvalid }) => {
     const [open, setOpen] = React.useState(menuIsOpen);
     const [list, setList] = React.useState(options);
     const [inputValue, setInputValue] = React.useState("");
     const ref = React.useRef(null);
     const searchBoxRef = React.useRef(null);
+    const toggleRef = React.useRef(null);
+    // Opened from the keyboard: focus moves into the menu (the selected option, else the first). A mouse click keeps the
+    // existing behaviour (only the search box takes focus).
+    const openedByKeyboard = React.useRef(false);
+    const menuOptions = React.useCallback(() => {
+        return Array.from(ref.current?.querySelectorAll('[role="option"]') ?? []);
+    }, []);
     React.useEffect(() => {
         const formatItem = (item) => {
             if ("disabled" in item)
@@ -383,6 +390,18 @@ const Select = ({ options = [], value = null, onChange, onSearchInputChange, pla
             }
         }
     }, [open, isSearchable]);
+    React.useEffect(() => {
+        if (!open || !openedByKeyboard.current) {
+            return;
+        }
+        openedByKeyboard.current = false;
+        // A searchable menu keeps focus in its search box (the effect above); ArrowDown from there reaches the options.
+        if (!isSearchable) {
+            const items = menuOptions();
+            const selected = items.find(item => item.getAttribute("aria-selected") === "true");
+            (selected ?? items[0])?.focus();
+        }
+    }, [open, isSearchable, menuOptions]);
     const toggle = React.useCallback(() => {
         if (!isDisabled) {
             setOpen(!open);
@@ -395,12 +414,86 @@ const Select = ({ options = [], value = null, onChange, onSearchInputChange, pla
     useOnClickOutside(ref, () => {
         closeDropDown();
     });
-    const onPressEnterOrSpace = React.useCallback((e) => {
-        e.preventDefault();
-        if ((e.code === "Enter" || e.code === "Space") && !isDisabled) {
-            toggle();
+    /*
+     * Keys on the toggle itself (not on a tag's remove button inside it). Only the keys it handles are stopped: Tab and
+     * everything else keep working.
+     */
+    const onToggleKeyDown = React.useCallback((e) => {
+        if (isDisabled || e.target !== e.currentTarget) {
+            return;
         }
-    }, [isDisabled, toggle]);
+        switch (e.key) {
+            case "Enter":
+            case " ":
+                e.preventDefault();
+                if (!open) {
+                    openedByKeyboard.current = true;
+                }
+                toggle();
+                break;
+            case "ArrowDown":
+                e.preventDefault();
+                if (open) {
+                    (isSearchable ? searchBoxRef.current : menuOptions()[0])?.focus();
+                }
+                else {
+                    openedByKeyboard.current = true;
+                    setOpen(true);
+                }
+                break;
+            case "Escape":
+                if (open) {
+                    e.preventDefault();
+                    setOpen(false);
+                }
+                break;
+            case "Backspace":
+            case "Delete":
+                if (isClearable && value !== null) {
+                    e.preventDefault();
+                    onChange(null);
+                }
+                break;
+        }
+    }, [isClearable, isDisabled, isSearchable, menuOptions, onChange, open, toggle, value]);
+    /*
+     * Keys inside the open menu (search box and options): arrows move between the options, Escape closes the menu and
+     * returns to the toggle, and after picking an option with Enter or Space (Item handles the pick) focus returns to the
+     * toggle when the menu closed (a single select).
+     */
+    const onMenuKeyDown = React.useCallback((e) => {
+        const items = menuOptions();
+        const index = items.indexOf(document.activeElement);
+        switch (e.key) {
+            case "ArrowDown":
+                e.preventDefault();
+                items[Math.min(index + 1, items.length - 1)]?.focus();
+                break;
+            case "ArrowUp":
+                e.preventDefault();
+                if (index > 0) {
+                    items[index - 1].focus();
+                }
+                else if (isSearchable) {
+                    searchBoxRef.current?.focus();
+                }
+                break;
+            case "Escape":
+                e.preventDefault();
+                setOpen(false);
+                toggleRef.current?.focus();
+                break;
+            case "Enter":
+            case " ":
+                if (index >= 0) {
+                    e.preventDefault();
+                    if (!isMultiple) {
+                        toggleRef.current?.focus();
+                    }
+                }
+                break;
+        }
+    }, [isMultiple, isSearchable, menuOptions]);
     const handleValueChange = React.useCallback((selected) => {
         function update() {
             if (!isMultiple && !Array.isArray(value)) {
@@ -457,7 +550,7 @@ const Select = ({ options = [], value = null, onChange, onSearchInputChange, pla
             classNames
         }, value: value, handleValueChange: handleValueChange },
         React__default["default"].createElement("div", { className: "relative w-full", ref: ref },
-            React__default["default"].createElement("div", { "aria-expanded": open, onKeyDown: onPressEnterOrSpace, onClick: toggle, className: getSelectClass() },
+            React__default["default"].createElement("div", { ref: toggleRef, id: id, role: "combobox", tabIndex: isDisabled ? -1 : 0, "aria-expanded": open, "aria-haspopup": "listbox", "aria-controls": id ? `${id}-listbox` : undefined, "aria-disabled": isDisabled || undefined, "aria-label": ariaLabel, "aria-labelledby": ariaLabelledBy, "aria-describedby": ariaDescribedBy, "aria-invalid": ariaInvalid, onKeyDown: onToggleKeyDown, onClick: toggle, className: getSelectClass() },
                 React__default["default"].createElement("div", { className: "grow pl-2.5 py-2 pr-2 flex flex-wrap gap-1 overflow-hidden" }, !isMultiple ? (React__default["default"].createElement("p", { className: "truncate cursor-default select-none" }, value && !Array.isArray(value) ? value.label : placeholder)) : (React__default["default"].createElement(React__default["default"].Fragment, null,
                     value === null && placeholder,
                     Array.isArray(value) &&
@@ -482,7 +575,7 @@ const Select = ({ options = [], value = null, onChange, onSearchInputChange, pla
                         React__default["default"].createElement("span", { className: "w-px h-full inline-block text-white bg-gray-300 text-opacity-0" })),
                     React__default["default"].createElement("div", { className: "px-1.5" },
                         React__default["default"].createElement(ChevronIcon, { className: `transition duration-300 w-6 h-6 p-0.5${open ? " transform rotate-90 text-gray-500" : " text-gray-300"}` })))),
-            open && !isDisabled && (React__default["default"].createElement("div", { className: classNames?.menu
+            open && !isDisabled && (React__default["default"].createElement("div", { id: id ? `${id}-listbox` : undefined, onKeyDown: onMenuKeyDown, className: classNames?.menu
                     ? classNames.menu
                     : "absolute z-10 w-full bg-white shadow-lg border rounded py-1 mt-1.5 text-sm text-gray-700" },
                 isSearchable && (React__default["default"].createElement(SearchInput, { ref: searchBoxRef, value: inputValue, placeholder: searchInputPlaceholder, onChange: e => {

@@ -27,13 +27,26 @@ const Select: React.FC<SelectProps> = ({
     primaryColor = DEFAULT_THEME,
     formatGroupLabel = null,
     formatOptionLabel = null,
-    classNames
+    classNames,
+    id,
+    "aria-label": ariaLabel,
+    "aria-labelledby": ariaLabelledBy,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid
 }) => {
     const [open, setOpen] = useState<boolean>(menuIsOpen);
     const [list, setList] = useState<ListOption>(options);
     const [inputValue, setInputValue] = useState<string>("");
     const ref = useRef<HTMLDivElement>(null);
     const searchBoxRef = useRef<HTMLInputElement>(null);
+    const toggleRef = useRef<HTMLDivElement>(null);
+    // Opened from the keyboard: focus moves into the menu (the selected option, else the first). A mouse click keeps the
+    // existing behaviour (only the search box takes focus).
+    const openedByKeyboard = useRef<boolean>(false);
+
+    const menuOptions = useCallback(() => {
+        return Array.from(ref.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
+    }, []);
 
     useEffect(() => {
         const formatItem = (item: Option) => {
@@ -68,6 +81,22 @@ const Select: React.FC<SelectProps> = ({
         }
     }, [open, isSearchable]);
 
+    useEffect(() => {
+        if (!open || !openedByKeyboard.current) {
+            return;
+        }
+
+        openedByKeyboard.current = false;
+
+        // A searchable menu keeps focus in its search box (the effect above); ArrowDown from there reaches the options.
+        if (!isSearchable) {
+            const items = menuOptions();
+            const selected = items.find(item => item.getAttribute("aria-selected") === "true");
+
+            (selected ?? items[0])?.focus();
+        }
+    }, [open, isSearchable, menuOptions]);
+
     const toggle = useCallback(() => {
         if (!isDisabled) {
             setOpen(!open);
@@ -82,14 +111,96 @@ const Select: React.FC<SelectProps> = ({
         closeDropDown();
     });
 
-    const onPressEnterOrSpace = useCallback(
+    /*
+     * Keys on the toggle itself (not on a tag's remove button inside it). Only the keys it handles are stopped: Tab and
+     * everything else keep working.
+     */
+    const onToggleKeyDown = useCallback(
         (e: React.KeyboardEvent<HTMLDivElement>) => {
-            e.preventDefault();
-            if ((e.code === "Enter" || e.code === "Space") && !isDisabled) {
-                toggle();
+            if (isDisabled || e.target !== e.currentTarget) {
+                return;
+            }
+
+            switch (e.key) {
+                case "Enter":
+                case " ":
+                    e.preventDefault();
+                    if (!open) {
+                        openedByKeyboard.current = true;
+                    }
+                    toggle();
+                    break;
+                case "ArrowDown":
+                    e.preventDefault();
+                    if (open) {
+                        (isSearchable ? searchBoxRef.current : menuOptions()[0])?.focus();
+                    } else {
+                        openedByKeyboard.current = true;
+                        setOpen(true);
+                    }
+                    break;
+                case "Escape":
+                    if (open) {
+                        e.preventDefault();
+                        setOpen(false);
+                    }
+                    break;
+                case "Backspace":
+                case "Delete":
+                    if (isClearable && value !== null) {
+                        e.preventDefault();
+                        onChange(null);
+                    }
+                    break;
+                default:
+                    break;
             }
         },
-        [isDisabled, toggle]
+        [isClearable, isDisabled, isSearchable, menuOptions, onChange, open, toggle, value]
+    );
+
+    /*
+     * Keys inside the open menu (search box and options): arrows move between the options, Escape closes the menu and
+     * returns to the toggle, and after picking an option with Enter or Space (Item handles the pick) focus returns to the
+     * toggle when the menu closed (a single select).
+     */
+    const onMenuKeyDown = useCallback(
+        (e: React.KeyboardEvent<HTMLDivElement>) => {
+            const items = menuOptions();
+            const index = items.indexOf(document.activeElement as HTMLElement);
+
+            switch (e.key) {
+                case "ArrowDown":
+                    e.preventDefault();
+                    items[Math.min(index + 1, items.length - 1)]?.focus();
+                    break;
+                case "ArrowUp":
+                    e.preventDefault();
+                    if (index > 0) {
+                        items[index - 1].focus();
+                    } else if (isSearchable) {
+                        searchBoxRef.current?.focus();
+                    }
+                    break;
+                case "Escape":
+                    e.preventDefault();
+                    setOpen(false);
+                    toggleRef.current?.focus();
+                    break;
+                case "Enter":
+                case " ":
+                    if (index >= 0) {
+                        e.preventDefault();
+                        if (!isMultiple) {
+                            toggleRef.current?.focus();
+                        }
+                    }
+                    break;
+                default:
+                    break;
+            }
+        },
+        [isMultiple, isSearchable, menuOptions]
     );
 
     const handleValueChange = useCallback(
@@ -178,8 +289,19 @@ const Select: React.FC<SelectProps> = ({
         >
             <div className="relative w-full" ref={ref}>
                 <div
+                    ref={toggleRef}
+                    id={id}
+                    role="combobox"
+                    tabIndex={isDisabled ? -1 : 0}
                     aria-expanded={open}
-                    onKeyDown={onPressEnterOrSpace}
+                    aria-haspopup="listbox"
+                    aria-controls={id ? `${id}-listbox` : undefined}
+                    aria-disabled={isDisabled || undefined}
+                    aria-label={ariaLabel}
+                    aria-labelledby={ariaLabelledBy}
+                    aria-describedby={ariaDescribedBy}
+                    aria-invalid={ariaInvalid}
+                    onKeyDown={onToggleKeyDown}
                     onClick={toggle}
                     className={getSelectClass()}
                 >
@@ -265,6 +387,8 @@ const Select: React.FC<SelectProps> = ({
 
                 {open && !isDisabled && (
                     <div
+                        id={id ? `${id}-listbox` : undefined}
+                        onKeyDown={onMenuKeyDown}
                         className={
                             classNames?.menu
                                 ? classNames.menu

@@ -52,4 +52,11 @@ export interface SelectProps {
     formatGroupLabel?: ((data: GroupOption) => JSX.Element) | null;
     formatOptionLabel?: ((data: Option) => JSX.Element) | null;
     classNames?: ClassNames;
+    // Accessibility, all optional: passed to the focusable toggle (the combobox), so a <label for>, an error message
+    // (aria-describedby) and an invalid state can point at it.
+    id?: string;
+    "aria-label"?: string;
+    "aria-labelledby"?: string;
+    "aria-describedby"?: string;
+    "aria-invalid"?: boolean | "true" | "false";
 }
